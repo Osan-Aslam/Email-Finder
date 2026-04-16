@@ -1,0 +1,10 @@
+services:
+  emailfinder:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - EmailFinder__HunterApiKey=${HUNTER_API_KEY:-}
+      - EmailFinder__MaxResults=25
+    restart: unless-stopped

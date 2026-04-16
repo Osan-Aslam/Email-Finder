@@ -1,0 +1,489 @@
+@page
+@model IndexModel
+@{ ViewData["Title"] = "Find Emails"; }
+
+<!-- ── Hero section ───────────────────────────────────────────────────────── -->
+<div class="text-center mb-10">
+    <h1 class="text-4xl font-bold text-gray-900 mb-3 tracking-tight">
+        Find Professional Email Addresses
+    </h1>
+    <p class="text-lg text-gray-500 max-w-xl mx-auto">
+        Discover verified emails for any company or domain in seconds.
+        Powered by Hunter.io and intelligent pattern matching.
+    </p>
+</div>
+
+<!-- ── Search form ────────────────────────────────────────────────────────── -->
+<div class="max-w-2xl mx-auto mb-10">
+    <div class="relative">
+        <!-- Search icon / spinner -->
+        <div id="search-icon" class="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <circle cx="11" cy="11" r="8" stroke-width="2"/>
+                <path d="m21 21-4.35-4.35" stroke-linecap="round" stroke-width="2"/>
+            </svg>
+        </div>
+        <div id="search-spinner" class="hidden absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none">
+            <svg class="w-5 h-5 text-blue-500 animate-spin" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+            </svg>
+        </div>
+
+        <input id="search-input" type="text"
+               placeholder="Enter domain or company (e.g. stripe.com)"
+               class="w-full pl-12 pr-32 py-4 text-base bg-white border border-gray-200 rounded-xl shadow-sm
+                      placeholder-gray-400 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500
+                      focus:border-transparent hover:border-gray-300 transition-all"
+               autocomplete="off" />
+
+        <div class="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            <button id="clear-btn" onclick="clearSearch()"
+                    class="hidden p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100 transition-colors"
+                    title="Clear">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+            </button>
+            <button id="search-btn" onclick="runSearch()"
+                    class="bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg px-4 py-2 text-sm
+                           transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                Search
+            </button>
+        </div>
+    </div>
+    <p id="search-error" class="hidden mt-2 text-sm text-red-500 pl-1">
+        Please enter a domain name or company to search.
+    </p>
+</div>
+
+<!-- ── Stats bar (hidden until search) ───────────────────────────────────── -->
+<div id="stats-bar" class="hidden mb-6 flex items-center justify-between bg-white rounded-xl
+     border border-gray-200 shadow-sm px-5 py-3.5">
+    <div class="flex items-center gap-3">
+        <div id="stats-favicon" class="w-6 h-6 bg-gray-100 rounded flex items-center justify-center text-xs font-bold text-gray-500"></div>
+        <div>
+            <span id="stats-count" class="font-semibold text-gray-900"></span>
+            <span class="text-gray-500 text-sm"> emails found for </span>
+            <span id="stats-domain" class="font-medium text-blue-600 font-mono text-sm"></span>
+        </div>
+        <div id="assumed-warning" class="hidden flex items-center gap-1 px-2.5 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-lg text-xs font-medium">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M12 3a9 9 0 100 18A9 9 0 0012 3z"/>
+            </svg>
+            Domain assumed
+        </div>
+        <div id="pattern-badge" class="hidden flex items-center gap-1 px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200 rounded-lg text-xs font-medium">
+            Pattern-based results
+        </div>
+    </div>
+    <span id="stats-duration" class="text-xs text-gray-400"></span>
+</div>
+
+<!-- ── No-MX warning ─────────────────────────────────────────────────────── -->
+<div id="mx-warning" class="hidden mb-4 flex items-center gap-2 bg-amber-50 border border-amber-200
+     rounded-xl px-4 py-3 text-sm text-amber-700">
+    <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 9v2m0 4h.01M12 3a9 9 0 100 18A9 9 0 0012 3z"/>
+    </svg>
+    No MX records found for this domain — email delivery cannot be confirmed.
+    Confidence scores are capped.
+</div>
+
+<!-- ── Filters (hidden until results) ───────────────────────────────────── -->
+<div id="filters-bar" class="hidden mb-6 flex flex-wrap items-center gap-3">
+    <div class="flex items-center gap-2 text-sm">
+        <label class="text-gray-600 font-medium whitespace-nowrap">Min confidence:</label>
+        <input id="filter-confidence" type="range" min="0" max="100" value="0"
+               oninput="applyFilters()"
+               class="w-28 accent-blue-600" />
+        <span id="filter-confidence-val" class="text-gray-700 font-medium w-8">0%</span>
+    </div>
+    <div class="flex items-center gap-2 text-sm">
+        <label class="text-gray-600 font-medium">Department:</label>
+        <select id="filter-dept" onchange="applyFilters()"
+                class="border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-blue-400">
+            <option value="">All</option>
+        </select>
+    </div>
+    <button onclick="clearFilters()"
+            class="ml-auto text-xs text-gray-400 hover:text-gray-600 transition-colors">
+        Reset filters
+    </button>
+</div>
+
+<!-- ── Results grid ───────────────────────────────────────────────────────── -->
+<div id="results-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+
+<!-- ── Idle empty state ───────────────────────────────────────────────────── -->
+<div id="empty-idle" class="flex flex-col items-center justify-center py-20 text-center">
+    <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-4">
+        <svg class="w-8 h-8 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="8" stroke-width="1.5"/>
+            <path d="m21 21-4.35-4.35" stroke-linecap="round" stroke-width="1.5"/>
+        </svg>
+    </div>
+    <h3 class="text-lg font-semibold text-gray-900 mb-2">Find email addresses</h3>
+    <p class="text-gray-500 max-w-sm text-sm leading-relaxed">
+        Enter a domain name or company name above to discover professional email addresses.
+    </p>
+    <div class="mt-6 flex flex-wrap gap-2 justify-center">
+        @foreach (var ex in new[] { "stripe.com", "notion.so", "vercel.com" })
+        {
+            <button onclick="quickSearch('@ex')"
+                    class="px-3 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 text-xs font-mono transition-colors cursor-pointer">
+                @ex
+            </button>
+        }
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    let allEmails = [];
+
+    // ── Quick-fill from example pill ────────────────────────────────────────
+    function quickSearch(domain) {
+        document.getElementById('search-input').value = domain;
+        runSearch();
+    }
+
+    // ── Main search ─────────────────────────────────────────────────────────
+    async function runSearch() {
+        const input = document.getElementById('search-input');
+        const query = input.value.trim();
+
+        if (!query) {
+            document.getElementById('search-error').classList.remove('hidden');
+            input.focus();
+            return;
+        }
+        document.getElementById('search-error').classList.add('hidden');
+
+        setLoading(true);
+        hideAll();
+
+        try {
+            const res = await fetch('/api/search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query, limit: 25 })
+            });
+            const data = await res.json();
+
+            if (!res.ok || data.error) {
+                showError(data.error ?? 'Search failed. Please try again.');
+                return;
+            }
+
+            renderResults(data);
+        } catch {
+            showError('Network error. Please check your connection.');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    // ── Render results ──────────────────────────────────────────────────────
+    function renderResults(data) {
+        allEmails = data.emails ?? [];
+
+        // Stats bar
+        const hasHunter = data.sources?.includes('HunterApi');
+        document.getElementById('stats-count').textContent  = allEmails.length;
+        document.getElementById('stats-domain').textContent = data.domain;
+        document.getElementById('stats-duration').textContent = `${data.searchDurationMs}ms`;
+        document.getElementById('stats-favicon').textContent = data.domain[0].toUpperCase();
+
+        toggle('assumed-warning', data.domainInfo?.assumedFromCompanyName);
+        toggle('pattern-badge',   false); // patterns removed
+        toggle('mx-warning',      !data.domainInfo?.mxRecordsValid);
+        document.getElementById('stats-bar').classList.remove('hidden');
+
+        // Populate department filter
+        const depts = [...new Set(allEmails.map(e => e.department).filter(Boolean))];
+        const deptSel = document.getElementById('filter-dept');
+        deptSel.innerHTML = '<option value="">All</option>';
+        depts.forEach(d => {
+            const o = document.createElement('option');
+            o.value = o.textContent = d;
+            deptSel.appendChild(o);
+        });
+
+        if (allEmails.length > 0)
+            document.getElementById('filters-bar').classList.remove('hidden');
+
+        applyFilters();
+        document.getElementById('clear-btn').classList.remove('hidden');
+    }
+
+    // ── Apply filters ───────────────────────────────────────────────────────
+    function applyFilters() {
+        const minConf = parseInt(document.getElementById('filter-confidence').value, 10);
+        const dept    = document.getElementById('filter-dept').value;
+        document.getElementById('filter-confidence-val').textContent = minConf + '%';
+
+        const filtered = allEmails.filter(e =>
+            e.confidence >= minConf &&
+            (!dept || e.department === dept)
+        );
+
+        const grid = document.getElementById('results-grid');
+        grid.innerHTML = '';
+
+        if (filtered.length === 0) {
+            grid.innerHTML = noResultsHtml();
+            return;
+        }
+
+        filtered.forEach(e => grid.insertAdjacentHTML('beforeend', emailCardHtml(e)));
+    }
+
+    function clearFilters() {
+        document.getElementById('filter-confidence').value = 0;
+        document.getElementById('filter-confidence-val').textContent = '0%';
+        document.getElementById('filter-dept').value = '';
+        applyFilters();
+    }
+
+    // ── Email card HTML ─────────────────────────────────────────────────────
+    function emailCardHtml(e) {
+        const avatarColor = hashColor(e.email);
+        const initials    = e.firstName && e.lastName
+            ? (e.firstName[0] + e.lastName[0]).toUpperCase()
+            : e.email[0].toUpperCase();
+        const displayName = e.firstName && e.lastName
+            ? `${e.firstName} ${e.lastName}` : e.email.split('@@')[0];
+
+        const confColor = e.confidenceLevel === 0 ? '#10b981'   // High  → emerald
+                        : e.confidenceLevel === 1 ? '#f59e0b'   // Medium→ amber
+                        :                           '#f87171';  // Low   → red
+
+        const confLabel = ['High', 'Medium', 'Low'][e.confidenceLevel] ?? 'Low';
+        const confBadgeCls = e.confidenceLevel === 0
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : e.confidenceLevel === 1
+            ? 'bg-amber-50 text-amber-700 border-amber-200'
+            : 'bg-red-50 text-red-600 border-red-200';
+        const confDotCls = e.confidenceLevel === 0 ? 'bg-emerald-500'
+                         : e.confidenceLevel === 1 ? 'bg-amber-500' : 'bg-red-400';
+
+        const sourceLabels = { HunterApi: 'Hunter API', Pattern: 'Pattern', DnsInferred: 'DNS', WebScrape: 'Web' };
+        const sourceCls    = {
+            HunterApi:  'bg-blue-50 text-blue-700 border-blue-200',
+            Pattern:    'bg-purple-50 text-purple-700 border-purple-200',
+            DnsInferred:'bg-gray-50 text-gray-600 border-gray-200',
+            WebScrape:  'bg-teal-50 text-teal-700 border-teal-200'
+        };
+        const sourceTags = (e.sources ?? []).map(s =>
+            `<span class="px-2 py-0.5 rounded-md text-xs font-medium border ${sourceCls[s] ?? 'bg-gray-50 text-gray-600 border-gray-200'}">${sourceLabels[s] ?? s}</span>`
+        ).join('');
+
+        const deptTag = e.department
+            ? `<span class="self-start px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded-md font-medium">${escHtml(e.department)}</span>`
+            : '';
+
+        const foundOnTag = e.foundOnPage
+            ? `<span class="self-start flex items-center gap-1 px-2 py-0.5 bg-teal-50 text-teal-700 border border-teal-200 text-xs rounded-md font-medium">
+                   <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                           d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101"/>
+                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                           d="M14.828 14.828a4 4 0 015.656 0l4 4a4 4 0 01-5.656 5.656l-1.102-1.101"/>
+                   </svg>
+                   Found on ${escHtml(e.foundOnPage)}
+               </span>`
+            : '';
+
+        const liBtn = e.linkedInUrl
+            ? `<a href="${e.linkedInUrl}" target="_blank" rel="noopener noreferrer"
+                  class="flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium bg-white hover:bg-blue-50 text-blue-600 border border-gray-200 hover:border-blue-200 transition-all">
+                   <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                           d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+                   </svg>
+               </a>`
+            : '';
+
+        const copyIcon = `<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" stroke-width="2"/>
+            <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke-width="2"/>
+        </svg>`;
+
+        return `
+        <div class="card p-5 flex flex-col gap-4" id="card-${e.id}">
+            <!-- Header -->
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0 ${avatarColor}">
+                        ${initials}
+                    </div>
+                    <div class="min-w-0">
+                        <p class="font-semibold text-gray-900 text-sm truncate">${escHtml(displayName)}</p>
+                        ${e.position ? `<p class="text-xs text-gray-500 truncate">${escHtml(e.position)}</p>` : ''}
+                    </div>
+                </div>
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border flex-shrink-0 ${confBadgeCls}">
+                    <span class="w-1.5 h-1.5 rounded-full ${confDotCls}"></span>
+                    ${confLabel} <span class="opacity-70">${e.confidence}%</span>
+                </span>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5">${deptTag}${foundOnTag}</div>
+
+            <!-- Email address -->
+            <div class="bg-gray-50 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
+                <span class="font-mono text-sm text-gray-800 truncate">${escHtml(e.email)}</span>
+                <button onclick="copyEmail('${escHtml(e.email)}', this)"
+                        class="flex-shrink-0 p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-200 transition-all">
+                    ${copyIcon}
+                </button>
+            </div>
+
+            <!-- Confidence bar -->
+            <div class="space-y-1">
+                <div class="flex justify-between text-xs text-gray-500">
+                    <span>Confidence</span><span>${e.confidence}%</span>
+                </div>
+                <div class="conf-bar-track">
+                    <div class="conf-bar-fill" style="width:${e.confidence}%;background:${confColor}"></div>
+                </div>
+            </div>
+
+            <!-- Sources -->
+            <div class="flex flex-wrap gap-1.5">${sourceTags}</div>
+
+            <!-- Verify result placeholder -->
+            <div id="verify-result-${e.id}" class="hidden"></div>
+
+            <!-- Actions -->
+            <div class="flex items-center gap-2 pt-1 border-t border-gray-100">
+                <button onclick="copyEmail('${escHtml(e.email)}', this)"
+                        class="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium
+                               bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 transition-all">
+                    ${copyIcon} Copy
+                </button>
+                <button onclick="verifyEmail('${escHtml(e.email)}', '${e.id}', this)"
+                        id="verify-btn-${e.id}"
+                        class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium
+                               bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 hover:border-gray-300 transition-all">
+                    Verify
+                </button>
+                ${liBtn}
+            </div>
+        </div>`;
+    }
+
+    // ── Verify email ────────────────────────────────────────────────────────
+    async function verifyEmail(email, id, btn) {
+        btn.disabled = true;
+        btn.innerHTML = `<svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
+        </svg>`;
+
+        try {
+            const res  = await fetch('/api/verify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await res.json();
+
+            const ok  = data.isValid;
+            const cls = ok ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600';
+            const icon = ok
+                ? `<svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>`
+                : `<svg class="w-3.5 h-3.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`;
+
+            document.getElementById(`verify-result-${id}`).innerHTML =
+                `<div class="flex items-center gap-2 text-xs rounded-lg px-3 py-2 ${cls}">${icon}${escHtml(data.reason ?? '')}</div>`;
+            document.getElementById(`verify-result-${id}`).classList.remove('hidden');
+            btn.classList.add('opacity-40', 'cursor-default');
+        } catch {
+            btn.disabled = false;
+            btn.textContent = 'Verify';
+        }
+    }
+
+    // ── Utilities ────────────────────────────────────────────────────────────
+    function setLoading(on) {
+        document.getElementById('search-icon').classList.toggle('hidden', on);
+        document.getElementById('search-spinner').classList.toggle('hidden', !on);
+        document.getElementById('search-btn').disabled = on;
+        document.getElementById('search-btn').textContent = on ? 'Searching…' : 'Search';
+    }
+
+    function hideAll() {
+        ['stats-bar','filters-bar','mx-warning'].forEach(id =>
+            document.getElementById(id).classList.add('hidden'));
+        document.getElementById('results-grid').innerHTML = '';
+        document.getElementById('empty-idle').classList.add('hidden');
+        allEmails = [];
+    }
+
+    function clearSearch() {
+        document.getElementById('search-input').value = '';
+        document.getElementById('clear-btn').classList.add('hidden');
+        hideAll();
+        document.getElementById('empty-idle').classList.remove('hidden');
+    }
+
+    function showError(msg) {
+        const grid = document.getElementById('results-grid');
+        grid.innerHTML = `
+        <div class="col-span-3 flex flex-col items-center justify-center py-16 text-center">
+            <div class="w-14 h-14 bg-red-50 rounded-2xl flex items-center justify-center mb-4">
+                <svg class="w-7 h-7 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <circle cx="11" cy="11" r="8" stroke-width="1.5"/>
+                    <path d="m21 21-4.35-4.35" stroke-linecap="round" stroke-width="1.5"/>
+                </svg>
+            </div>
+            <h3 class="text-base font-semibold text-gray-900 mb-1">Search failed</h3>
+            <p class="text-gray-500 text-sm max-w-xs">${escHtml(msg)}</p>
+        </div>`;
+    }
+
+    function noResultsHtml() {
+        return `
+        <div class="col-span-3 flex flex-col items-center justify-center py-16 text-center">
+            <div class="w-14 h-14 bg-gray-100 rounded-2xl flex items-center justify-center mb-4">
+                <svg class="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+                          d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0H4"/>
+                </svg>
+            </div>
+            <h3 class="text-base font-semibold text-gray-900 mb-1">No emails match your filters</h3>
+            <p class="text-gray-500 text-sm">Try lowering the confidence threshold.</p>
+        </div>`;
+    }
+
+    function toggle(id, visible) {
+        document.getElementById(id).classList.toggle('hidden', !visible);
+    }
+
+    function escHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, c =>
+            ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // 8-color avatar palette based on email hash
+    const AVATAR_COLORS = [
+        'bg-blue-100 text-blue-700',    'bg-emerald-100 text-emerald-700',
+        'bg-purple-100 text-purple-700','bg-orange-100 text-orange-700',
+        'bg-pink-100 text-pink-700',    'bg-cyan-100 text-cyan-700',
+        'bg-amber-100 text-amber-700',  'bg-rose-100 text-rose-700',
+    ];
+    function hashColor(str) {
+        let h = 0;
+        for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) & 0xffff;
+        return AVATAR_COLORS[h % AVATAR_COLORS.length];
+    }
+
+    // Enter key triggers search
+    document.getElementById('search-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter') runSearch();
+    });
+</script>
+}
