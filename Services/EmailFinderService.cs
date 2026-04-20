@@ -8,6 +8,7 @@ public class EmailFinderService(
     IHunterApiService hunter,
     IDnsLookupService dns,
     IWebScraperService scraper,
+    IPersonDiscoveryService personDiscovery,
     IHistoryService history,
     IConfiguration config) : IEmailFinderService
 {
@@ -20,15 +21,17 @@ public class EmailFinderService(
 
         var (domain, assumed) = DomainParser.Parse(request.Query);
 
-        // Run DNS check, Hunter.io, and web scraper all in parallel
+        // Run all four sources in parallel
         var mxTask      = dns.HasMxRecordsAsync(domain);
         var hunterTask  = hunter.SearchAsync(domain, limit, request.Department);
         var scraperTask = scraper.ScrapeAsync(domain, limit);
-        await Task.WhenAll(mxTask, hunterTask, scraperTask);
+        var personTask  = personDiscovery.DiscoverAsync(domain);
+        await Task.WhenAll(mxTask, hunterTask, scraperTask, personTask);
 
-        var mxValid     = mxTask.Result;
-        var hunterData  = hunterTask.Result;
-        var webEmails   = scraperTask.Result;
+        var mxValid    = mxTask.Result;
+        var hunterData = hunterTask.Result;
+        var webEmails  = scraperTask.Result;
+        var people     = personTask.Result;
 
         var domainInfo = new DomainInfo
         {
@@ -40,11 +43,60 @@ public class EmailFinderService(
             AssumedFromCompanyName = assumed
         };
 
-        // Merge real results only — no fake pattern fallback
-        var merged = Merge([.. webEmails, .. hunterData.Emails], limit);
+        // ── Determine email pattern ───────────────────────────────────────────
+        // Priority: Hunter API (verified) > detected from scraped emails > default
+        bool patternFromHunter   = hunterData.Pattern is not null;
+        bool patternFromScrape   = false;
 
-        // WebScrape emails already have their confidence set correctly by the scraper.
-        // Only apply the general scoring pass to non-scrape results.
+        var pattern = hunterData.Pattern;
+
+        if (pattern is null && webEmails.Count > 0)
+        {
+            pattern = EmailPatternDetector.Detect(webEmails.Select(e => e.Email), domain);
+            if (pattern is not null) patternFromScrape = true;
+        }
+
+        // ── Generate personal emails from discovered people ────────────────────
+        var personalEmails = new List<EmailResult>();
+
+        if (people.Count > 0)
+        {
+            var effectivePattern = pattern ?? "{first}.{last}";
+            int confidence = patternFromHunter ? 75
+                           : patternFromScrape ? 65
+                           :                    50;
+
+            foreach (var person in people)
+            {
+                var local = EmailPatternDetector.ApplyPattern(
+                    effectivePattern, person.FirstName, person.LastName);
+
+                if (local is null) continue;
+
+                var email = $"{local}@{domain}";
+
+                personalEmails.Add(new EmailResult
+                {
+                    Email           = email,
+                    FirstName       = Capitalise(person.FirstName),
+                    LastName        = Capitalise(person.LastName),
+                    Position        = person.Title,
+                    Department      = InferDept(person.Title),
+                    Confidence      = confidence,
+                    ConfidenceLevel = confidence >= 80 ? ConfidenceLevel.High
+                                    : confidence >= 50 ? ConfidenceLevel.Medium
+                                    :                    ConfidenceLevel.Low,
+                    Sources         = [EmailSource.WebScrape],
+                    FoundOnPage     = "/team",
+                    IsVerified      = false
+                });
+            }
+        }
+
+        // ── Merge: personal > generic web > Hunter ────────────────────────────
+        var merged = Merge([.. personalEmails, .. webEmails, .. hunterData.Emails], limit);
+
+        // Apply MX / disposable scoring only to non-scrape results
         var scored = merged
             .Select(e => e.Sources.Contains(EmailSource.WebScrape) ? e : ScoreOne(e, domainInfo))
             .OrderByDescending(e => e.Confidence)
@@ -76,12 +128,8 @@ public class EmailFinderService(
         return response;
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────────────
+    // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Merge a prioritised list of email results, deduplicating by address.
-    /// Earlier entries win; later entries only contribute additional sources.
-    /// </summary>
     private static List<EmailResult> Merge(List<EmailResult> ordered, int limit)
     {
         var map = new Dictionary<string, EmailResult>(StringComparer.OrdinalIgnoreCase);
@@ -105,12 +153,10 @@ public class EmailFinderService(
     private static EmailResult ScoreOne(EmailResult e, DomainInfo info)
     {
         var s = e.Confidence;
-
         if (info.MxRecordsValid) s += 10; else s = Math.Min(s, 40);
         if (info.Disposable)     s  = Math.Max(0, s - 50);
         if (e.Sources.Count > 1) s += 10;
         if (e.FirstName != null && e.LastName != null) s += 5;
-        if (e.Sources is [EmailSource.Pattern] && e.FirstName is null) s -= 20;
 
         e.Confidence      = Math.Clamp(s, 0, 100);
         e.ConfidenceLevel = e.Confidence >= 80 ? ConfidenceLevel.High
@@ -118,4 +164,24 @@ public class EmailFinderService(
                           :                      ConfidenceLevel.Low;
         return e;
     }
+
+    private static string? InferDept(string? title)
+    {
+        if (title is null) return null;
+        var t = title.ToLowerInvariant();
+        if (t.Contains("engineer") || t.Contains("developer") || t.Contains("architect") || t.Contains("cto")) return "Engineering";
+        if (t.Contains("design"))                                                                                return "Design";
+        if (t.Contains("market") || t.Contains("growth") || t.Contains("brand"))                               return "Marketing";
+        if (t.Contains("sales") || t.Contains("account") || t.Contains("revenue"))                             return "Sales";
+        if (t.Contains("product") || t.Contains("pm"))                                                         return "Product";
+        if (t.Contains("finance") || t.Contains("cfo") || t.Contains("accounting"))                            return "Finance";
+        if (t.Contains("legal") || t.Contains("counsel") || t.Contains("compliance"))                          return "Legal";
+        if (t.Contains("hr") || t.Contains("people") || t.Contains("recruit") || t.Contains("talent"))        return "Human Resources";
+        if (t.Contains("ceo") || t.Contains("founder") || t.Contains("president") || t.Contains("chief"))     return "Leadership";
+        if (t.Contains("data") || t.Contains("analyt") || t.Contains("scientist"))                             return "Analytics";
+        return null;
+    }
+
+    private static string Capitalise(string s) =>
+        s.Length == 0 ? s : char.ToUpper(s[0]) + s[1..];
 }

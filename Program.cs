@@ -20,7 +20,9 @@ builder.Services.AddHttpClient("scraper", client =>
 
 builder.Services.AddSingleton<IPatternGeneratorService, PatternGeneratorService>();
 builder.Services.AddSingleton<IDnsLookupService, DnsLookupService>();
-builder.Services.AddSingleton<IWebScraperService, WebScraperService>();
+builder.Services.AddSingleton<SiteIntelligenceService>();
+builder.Services.AddSingleton<IWebScraperService>(sp => sp.GetRequiredService<SiteIntelligenceService>());
+builder.Services.AddSingleton<IPersonDiscoveryService>(sp => sp.GetRequiredService<SiteIntelligenceService>());
 builder.Services.AddSingleton<IEmailFinderService, EmailFinderService>();
 builder.Services.AddSingleton<IHistoryService, HistoryService>();
 
