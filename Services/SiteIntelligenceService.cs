@@ -180,11 +180,22 @@ public class SiteIntelligenceService(IHttpClientFactory httpFactory)
         "yourdomain.com", "email.com", "domain.com", "localhost"
     };
 
+    // Subdomains that are used for error tracking / transactional mail, never real people
+    private static readonly HashSet<string> NoiseSubdomainPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "errors", "bounce", "bounces", "noreply", "no-reply", "mailer-daemon",
+        "mail.noreply", "reply", "notifications", "alert", "alerts", "tracking"
+    };
+
     private static readonly HashSet<string> NoiseLocals = new(StringComparer.OrdinalIgnoreCase)
     {
         "user", "name", "address", "yourname", "username",
         "webmaster", "postmaster"
     };
+
+    // Matches MD5/SHA-style hex hashes used by error-tracking systems (16+ hex chars)
+    private static readonly System.Text.RegularExpressions.Regex HexHashLocal =
+        new(@"^[0-9a-f]{16,}$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static bool IsNoiseEmail(string email, string targetDomain)
     {
@@ -201,6 +212,13 @@ public class SiteIntelligenceService(IHttpClientFactory httpFactory)
 
         // Exact-match noise domains
         if (NoiseDomains.Contains(domain)) return true;
+
+        // Noise subdomains — e.g. errors.stripe.com, bounce.sendgrid.com
+        var dotIdx = domain.IndexOf('.');
+        if (dotIdx > 0 && NoiseSubdomainPrefixes.Contains(domain[..dotIdx])) return true;
+
+        // Hash-like local parts — e.g. ac4a4d9902504f64a758052f58b98a67 (error-tracking addresses)
+        if (HexHashLocal.IsMatch(local)) return true;
 
         // File-extension locals
         if (local.EndsWith(".min", StringComparison.OrdinalIgnoreCase) ||

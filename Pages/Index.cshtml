@@ -400,6 +400,7 @@
             document.getElementById(`verify-result-${id}`).innerHTML =
                 `<div class="flex items-center gap-2 text-xs rounded-lg px-3 py-2 ${cls}">${icon}${escHtml(data.reason ?? '')}</div>`;
             document.getElementById(`verify-result-${id}`).classList.remove('hidden');
+            btn.innerHTML = 'Verified';
             btn.classList.add('opacity-40', 'cursor-default');
         } catch {
             btn.disabled = false;
